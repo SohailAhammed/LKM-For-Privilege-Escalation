@@ -1,0 +1,361 @@
+\documentclass{llncs}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{amsmath}
+
+\begin{document}
+\pagestyle{empty}
+
+\title{Preventing Privilege Escalation in Linux Using a Kernel-Level Credential Monitoring Module}
+
+
+\titlerunning{ }
+\authorrunning{ }
+% ----------------
+
+\author{
+Shaik Sohail Ahammed \and
+B. Rohan Teja \and
+R. Naga Sumithra \and
+D. Manasa \and
+T. N. V. D. Sai Krishna
+}
+
+\institute{
+Department of ACSE, Vignan’s Foundation for Science, Technology \& Research,\\
+Vadlamudi, Guntur, Andhra Pradesh, India\\
+\email{sohailsha2004@gmail.com, rohantejabapanapalli@gmail.com, nagasumithraraavi@gmail.com, manasadhulipalla1234@gmail.com, krishnateki66@gmail.com}
+}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+Privilege Escalation is a major issue for securing Linux systems. When a user gains unauthorized root access he has the ability to access all system resources and manipulate them at will. In the past, Linux has used Static Access Control Policies and User Space Monitoring Tools to secure system access. However, these methods provide little insight into how the kernel is modifying users credentials when permissions are changed. In this paper we propose a Kernel-Level solution to detect and prevent unauthorized privilege escalations. This detection/ prevention occurs in real time via a Credential Transition Monitoring Mechanism within the kernel layer, which prevents the elevation of privileges by illegal means. To create the functionality necessary for the above, a Linux Kernel Module (LKM) was created which utilizes kprobes to intercept calls to the \texttt{commit\_creds()} function, which is used to update a processes credentials in the kernel. To evaluate if the privilege escalation being requested is legitimate or malicious, the LKM contains a Policy-Based Evaluation Mechanism which evaluates each request to modify a process's credentials. We tested our proposed solution using a controlled test environment composed of a Virtual Machine (VM) running the Ubuntu Operating System. We ran two types of tests, first were Legitimate Administrative Operations utilizing the "sudo" utility, second were Simulated Privilege Escalation Attacks based upon SetUID Vulnerabilities. Our results show that the system effectively detected and blocked malicious privilege escalations, while providing minimal overhead to normal system operation.
+\keywords{Privilege Escalation, Linux Kernel Security, Kprobes,
+Credential Monitoring, Kernel Module, Real-Time Detection}
+\end{abstract}
+
+\section{Introduction}
+
+Privilege Escalation in Linux-Based Systems represents an
+extreme threat to the security of Linux based systems, because
+it enables unprivileged processes to obtain superuser permissions, thereby enabling the processes to have complete control
+over all system resources. Following obtaining root level
+access to a system, a hacker could modify the configuration of
+the system, add persistent malicious code to the system, view
+sensitive information, and disable security controls. Traditional
+mechanisms for enforcing security in Linux include discretionary and mandatory access control policies along with user
+space monitoring mechanisms that enforce privilege boundaries; however, while these mechanisms do provide some
+protection against unauthorized privilege escalation, they lack
+sufficient visibility into how user credentials are being altered
+within the kernel of a system during runtime operations.
+Therefore, many privilege escalation attacks remain undetected
+by traditional security mechanisms until after a system has
+been compromised.
+
+While previous studies have thoroughly examined kernel
+vulnerability attacks, memory corruption exploits, and traditional static access control systems to combat escalated
+privileges, very few solutions have focused on the real-time
+detection of credential transitions with respect to access control policies enforced by security modules such as SELinux
+and AppArmor. While these two security modules do have
+the ability to enforce predefined access control policies, their
+primary focus remains on enforcing access controls rather than
+observing or detecting credential transition events. User-space
+monitoring tools and audit frameworks also exist; however,
+these tools are limited in their ability to monitor or detect
+changes in credentials which are being made inside the kernel
+itself. As it stands today, all privilege escalations in Linux are
+made possible due to changes made to the kernel’s credential
+management mechanisms and therefore, a lack of kernel
+monitoring represents a significant security hole.
+
+This paper presents a new mechanism for detecting and preventing unauthorized escalated privileges based upon dynamic
+monitoring of credential transitions in real time. In order to implement this system as a lightweight kernel module, the system
+will use kprobes to dynamically hook the \texttt{commit\_creds()}
+function, allowing the runtime observation of credential modification without requiring the recompilation of the kernel.
+Additionally, a policy based decision making mechanism will
+be employed to differentiate legitimate escalated privileges
+(e.g., when escalating privileges via a trusted utility) from
+malicious escalated privileges (i.e., when escalated privileges
+are requested via an untrusted binary). To assess the functionality of this system, controlled experiments were performed in
+an Ubuntu Linux environment to test the system under both
+legitimate and malicious escalation scenarios.
+
+\section{Literature Review}
+
+The problem of escalating privileges in operating systems is an issue that has received a lot of attention because it can have major implications on system security. Therefore, early work attempted to identify ways to monitor sensitive kernel data structures to determine if unauthorized modifications had occurred. Kuzuno and Yamauchi presented kdMonitor; this was a kernel-based data-monitoring system that monitored critical kernel data to track corruption attempts that would lead to escalated privilege [1]. Their method showed successful runtime detection of credential tampering at a low cost to performance.
+
+Later research included monitoring privilege transitions during system operation. Yamauchi et al., presented the Additional Kernel Observer (AKO); AKO monitors privilege changes made during system calls and detects when unauthorized credential transitions occur (i.e., an escalation attempt) [2]. AKO provides the capability to stop suspicious processes in real-time when they attempt to gain elevated privilege.
+
+In addition to studying how to protect kernel credential structures from being exploited, other researchers also worked to provide direct protections for kernel-credential structures. Qiang et al. presented PrivGuard; PrivGuard ensures that sensitive kernel data (e.g., the struct cred) are protected from non-control-data attacks through the enforcement of integrity protection [3]. Similarly, Randomization of Security Identifier (SID) was developed as an additional mechanism for resisting kernel privilege escalation by Randomizing SIDs in Access Control Decisions [4]. Research into exploitation methods, the development of Defensive Mechanisms have been influenced by those techniques as well. Lin et al., presented DirtyCred, A Generalized Exploitation Technique, which involves swapping Privileged and Unprivileged Credential Objects to obtain Root Access [5]. The authors have shown that Credential Manipulation is a typical goal for many Kernel Exploitation Scenarios. Studies on Container and System Isolation have also made clear how severe Privilege Escalation Vulnerabilities are because they can destroy all system Boundaries [6]. In addition to this, Runtime Defense Frameworks have been proposed. Duan et al. developed kShield, an eBPF-based Runtime Defense Mechanism that defends against Privilege Escalation Attacks based on the way that attackers use the Exploit Technique, instead of based on the specific Vulnerability used [7]. They were able to show their method was very effective at defending against real world exploits. Additionally, Kong et al., have proposed PtmxGuard, which provides protection of kernel credential Structures from Control-Flow Hijacking Attacks by enforcing Code-Pointer Integrity in Mobile Environments [8].
+
+There have also been other studies that have looked at Anomaly Detection, System Call Monitoring, and Data Protection Techniques related to kernel memory to help Mitigate Privilege Escalation Attacks [9]-[10]. While these types of systems provide a lot of insight into what can be done with regard to kernel level defenses, they are often dependent on Complex Frameworks, Kernel Modifications, or Protections Specific to the Vulnerability.
+
+This paper addresses this gap by developing a Lightweight Linux Kernel Module that Monitors Credential Transitions via the \texttt{commit\_creds()} Path. This proposed system will detect Privilege Escalation Attempts in Real-Time, and Proactively Block Unauthorized Changes to Credentials Based on a Policy-Based Decision Mechanism.
+
+\section{Methodology}
+
+The proposed system uses a kernel-based monitoring method to recognize and block unauthorized escalation of privileges in Linux based systems. In addition, it monitors credential transitions as they occur in real-time. Rather than using an application-level tool to monitor user activities, the proposed system captures and processes sensitive kernel calls that update or modify the credential of a running process and utilizes a decision-making component based upon established policies.
+
+\subsection{Conceptual Framework: Kernel Credential Monitoring}
+
+Each process running in Linux is associated with a kernel data structure known as \texttt{task\_struct} that includes information about the state of each process and the state of each process's security. The process itself contains a reference to a data structure for storing the identity of each process, namely \texttt{struct cred}, which has the following fields:
+
+\begin{itemize}
+\item UID (User ID) - the real user id of the process
+\item EUID (Effective User ID) - the effective user id of the process
+\item GIDs (Group Ids) - the group ids of the process
+\item Capability sets - a set of capabilities granted to the process
+\end{itemize}
+
+Every time a process changes its privileges, the kernel calls an internal function named \texttt{commit\_creds()}, which is used to apply the new credentials to the process. As a result, monitoring \texttt{commit\_creds()} will provide a reliable means to detect any privilege transition from the kernel perspective.
+
+\subsection{System Architecture}
+
+The proposed system will be implemented in the form of a loadable kernel module (LKM), which will attach a hook to \texttt{commit\_creds()}. When an escalations occurs, the module will analyze the escalation by utilizing a policy engine to determine if it was legitimate or malicious. 
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Architecture_.jpeg}
+\caption{Kernel-level credential monitoring architecture. The module monitors calls to \texttt{commit\_creds()} and applies an escalation control policy.}
+\label{fig:architecture}
+\end{figure}
+
+The proposed systems architecture will consist of four main components:
+
+\begin{itemize}
+\item \textbf{The Hooking Mechanism:} The LKM will be attached to the \texttt{commit\_creds()} function via a kprobe so that it can intercept all credential changes made within the process.
+\item \textbf{The Credential Extractor:} This component will extract the uid of the process before the escalation and after the escalation to provide the information necessary for analysis of the transition.
+\item \textbf{The Policy Engine:} The Policy Engine will evaluate the extracted credentials to determine if the escalation was legitimate.
+\item \textbf{The Response Engine:} Based on the evaluation of the policy engine, the response engine will either log the escalation, or terminate the escalated process.
+\end{itemize}
+
+\subsection{Threat Model and Assumptions}
+
+The threat model incorporates both malicious and legitimate methods of escalating privilege;
+
+\begin{itemize}
+\item \textbf{Legitimate escalation:} It includes using authorized setuid binary applications (i.e., \texttt{sudo}).
+\item \textbf{Malicious escalation:} It uses unauthorized setuid binaries or exploits credential transition with an unauthorized method (i.e., exploit). 
+\end{itemize}
+
+\subsection{Hooking Strategy Using Kprobes}
+
+To enable the monitoring of credential changes in real time without changing the source code for the kernel,
+the operating system makes use of the kprobe functionality.
+Kprobes are used to dynamically attach probes at the entry points of
+running kernel functions. This means that every time the \texttt{commit\_creds()} function is called, the following occurs:
+
+\begin{enumerate}
+\item The kprobe handler is invoked.
+\item The module extracts the old and new credentials.
+\item A decision regarding the policy will be made.
+\item Depending on the policy decision, the system will determine whether the process is valid or should terminate.
+\end{enumerate}
+
+Because it is possible to add probes while the system is running, the addition of probes using kprobes has minimal impact on performance.
+
+\subsection{Policy-Based Decision Logic}
+
+The module contains a simple, but very effective policy engine:
+
+\begin{itemize}
+\item If the credential transition is from UID 1000 to UID 0:
+\begin{itemize}
+\item Check if the process name matches \texttt{sudo}.
+\item If the process name is \texttt{sudo}, then allow an escalation.
+\item If the process name does not match \texttt{sudo}, then treat as malicious.
+\end{itemize}
+\item If malicious:
+\begin{itemize}
+\item Log the event.
+\item Terminate the process by sending kernel signals.
+\end{itemize}
+\end{itemize}
+
+\section{Experimental Setup}
+
+An experimental testbed was developed to study the ef- fectiveness of the proposed kernel-level privilege escalation prevention system on a controlled and repeatable basis. This testbed simulates an ordinary user’s environment where users can perform either legitimate or malicious elevation of privi- leges.
+
+\subsection{Hardware and Virtualization}
+
+Each experiment was run within a virtualized environment that used Oracle VirtualBox for isolation and safety from the host operating system. Each virtual machine was configured as follows:
+
+\begin{itemize}
+\item 4 GB RAM
+\item 2 virtual CPUs
+\item x86 64 architecture
+\end{itemize}
+
+\subsection{Software Configuration}
+
+The software configuration for each experiment is listed below:
+
+\begin{itemize}
+\item Operating System: Ubuntu Linux
+\item Kernel Version: Linux 6.14.0-33-generic
+\item Architecture: x86 64
+\item Privileged Utility: sudo
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\columnwidth]{uname.png}
+\caption{Kernel version verification - \texttt{uname -r}.}
+\label{fig:kernel}
+\end{figure}
+
+
+\subsection{User Credential Verification}
+
+The user’s identity and group membership were confirmed before testing to validate that the test environment represented a non-root user configuration as normal.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\columnwidth]{uid_gid.png}
+\caption{User UID and Group Membership Verification - \texttt{id}.}
+\label{fig:user}
+\end{figure}
+
+\subsection{Experimental Scenarios}
+
+There were two different forms of the escalation scenarios:
+
+\begin{itemize}
+\item \textbf{Legitimate escalation:} Through the trusted \texttt{sudo} utility.
+\item \textbf{Malicious escalation:} Through the use of a crafted setuid shell binary.
+\end{itemize}
+
+Both of these scenarios were run after the credential moni- toring kernel module had been loaded.
+
+\subsection{Kernel Module Deployment}
+
+Using the \texttt{insmod} command the credential monitoring kernel module was installed into the operating system kernel.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\columnwidth]{module_load.png}
+\caption{Insertion and Confirmation of Kernel Module - \texttt{dmesg}.}
+\label{fig:module}
+\end{figure}
+
+System logs validated that the privilege escalation prevention mechanism had successfully activated.
+
+\section{Results and Discussion}
+
+The proposed kernel module has been tested for its ability to detect both legitimate and malicious escalation attempts. The results demonstrate the modules capability to accurately differentiate between authorized and unauthorized credential transitions.
+
+\subsection{Legitimate Escalation Detection}
+
+Legitimate escalations were verified by executing the \texttt{sudo} command to perform a legitimate privilege escalation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.90\textwidth]{sudo1.png}
+\caption{Privilege Escalation through Legitimate Means - \texttt{sudo id}.}
+\label{fig:sudo}
+\end{figure}
+
+In the kernel logs it can be seen that the escalation from a normal user (UID 1000) to root (UID 0) was identified as a valid escalation and permitted by the module.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.90\textwidth]{dmesg.png}
+\caption{Kernel Log Entries that Show Sudo Privilege Escalations Allowed -\texttt{sudo}.}
+\label{fig:sudo_logs}
+\end{figure}
+
+This confirms the module is able to identify trusted escalation processes and will not interfere in the normal administrative operation of an elevated user.
+
+\subsection{Malicious Escalation Attempt}
+
+Malicious escalation scenarios were also simulated by creating a setuid shell binary. The binary had root ownership and the setuid bit to force privilege escalation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.90\textwidth]{setuid.png}
+\caption{Creating a Malicious Setuid Shell Binary.}
+\label{fig:setuid}
+\end{figure}
+
+Once the binary was executed the module captured the credential transition and enforced the policy logic.
+
+\subsection{Escalation Prevention and Process Termination}
+
+Upon identifying the unauthorized credential change, the kernel module immediately terminated the offending process.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.90\textwidth]{blocked.png}
+\caption{Executing the Malicious Setuid Shell - Once Executed the Kernel Module Stops it from Gaining Root Access.}
+\label{fig:block}
+\end{figure}
+
+There are several items in the logs that clearly illustrate this:
+
+\begin{itemize}
+\item The UID transition from 1000 to 0 was identified.
+\item The escalation was classified as unauthorized escalation.
+\item The offending process was terminated.
+\end{itemize}
+
+\subsection{Observations}
+
+Across all test scenarios, the kernel module has behaved consistently in each test scenario:
+
+\begin{itemize}
+\item All legitimate escalations through \texttt{sudo} were permitted.
+\item All unauthorized setuid based escalations to root or other super user accounts were prevented.
+\item The kernel module maintained system stability in all test cases.
+\item The kernel logs clearly indicated a forensic record of all the tested event scenarios.
+\end{itemize}
+
+
+This study demonstrated that tracking credential transitions at the kernel level is an effective method for detecting and preventing unauthorized privilege changes prior to compromising the system.
+
+\section{Conclusion}
+
+In this paper we have shown how to monitor and prevent privilege escalation attacks in Linux by watching for credential transitions in real time. Our method is implemented as a Loadable Kernel Module (LKM), which intercepts calls to the \texttt{commit\_creds()} function using the kprobe mechanism so that we can see changes to credentials for processes in real time.
+
+Using a controlled test environment based on Ubuntu we showed our system to be able to distinguish between legitimate privilege escalation and malicious activity. We showed that authorized transitions using trusted utilities like sudo are allowed while unauthorized attempts to escalate privileges via setuid are detected and prevented by terminating the offending process. These results show that monitoring credential changes in kernel space can provide a very effective and low overhead way to prevent privilege escalation in real time.
+
+Our main contribution in this work was to develop a working, deployable kernel module that watches for credential changes and acts upon those changes according to a defined policy without requiring modifications to the kernel's source code. By executing inside the kernel space rather than in user space, our solution has all the advantages over user-space solutions (i.e., total visibility into all privilege transitions).
+
+\begin{thebibliography}{00}
+
+\bibitem{ref1}
+H. Kuzuno and T. Yamauchi, “Kernel data monitor for detecting kernel memory corruption,” in \textit{Proc. IEEE Conf. Dependable and Secure Computing (DSC)}, 2024.
+
+\bibitem{ref2}
+T. Yamauchi, Y. Akao, R. Yoshitani, Y. Nakamura, and M. Hashimoto, “Additional kernel observer to prevent privilege escalation attacks by focusing on system call privilege changes,” in \textit{Proc. IEEE}, 2018.
+
+\bibitem{ref3}
+W. Qiang, J. Yang, H. Jin, and X. Shi, “PrivGuard: Protecting sensitive kernel data from privilege escalation attacks,” \textit{IEEE Access}, vol. 6, pp. 46584–46595, 2018.
+
+\bibitem{ref4}
+L. Wei, Y. Zuo, Y. Ding, P. Dong, C. Huang, and Y. Gao, “Security identifier randomization: A method to prevent kernel privilege-escalation attacks,” 2015.
+
+\bibitem{ref5}
+Z. Lin, Y. Wu, and X. Xing, “DirtyCred: Escalating privilege in Linux kernel,” in \textit{Proc. ACM SIGSAC Conf. Computer and Communications Security (CCS)}, 2022.
+
+\bibitem{ref6}
+X. Lin, L. Lei, Y. Wang, J. Jing, K. Sun, and Q. Zhou, “A measurement study on Linux container security: Attacks and countermeasures,” in \textit{Proc. Annual Computer Security Applications Conf. (ACSAC)}, 2018.
+
+\bibitem{ref7}
+G. Duan, B. Chen, Z. Chen, J. Sun, and H. Chen, “kShield: An eBPF runtime defence framework for Linux kernel privilege escalation attacks,” 2024.
+
+\bibitem{ref8}
+B. Kong, Y. Li, and L.-P. Ma, “PtmxGuard: An improved method for Android kernel to prevent privilege escalation attack,” in \textit{ITM Web of Conferences}, vol. 12, 2017.
+
+\bibitem{ref9}
+R. Mathew, “Study of privilege escalation attack on Android and its countermeasures,” \textit{International Journal of Engineering Science and Technology (IJEST)}, vol. 4, no. 9, pp. 4079–4083, Sep. 2012.
+
+\bibitem{ref10}
+H. Kuzuno and T. Yamauchi, “Identification of privilege escalation attack using kernel monitoring mechanism,” \textit{Journal of Information Processing}, vol. 33, pp. 1143–1153, 2025.
+
+\end{thebibliography}
+
+\end{document}
